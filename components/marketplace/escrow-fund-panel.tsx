@@ -19,13 +19,11 @@ import {
 } from "viem";
 import { base } from "viem/chains";
 import {
-  ESCROW_CONTRACT_ADDRESS,
-  ESCROW_FUND_ABI,
   ESCROW_USDC_ADDRESS,
   USDC_APPROVE_ABI,
   basescanTxUrl,
-  usdcToUnits,
-  uuidToBytes32,
+  buildEscrowFundCall,
+  type EscrowFundCall,
 } from "@/lib/escrow";
 import { formatUsdc } from "@/lib/payments";
 import { markTaskEscrowFundedAction } from "@/app/tasks/actions";
@@ -34,7 +32,7 @@ import {
   createTranslator,
   type Locale,
 } from "@/lib/i18n";
-import type { RewardMode } from "@/lib/tasks";
+import type { DbRewardMode } from "@/lib/tasks";
 
 type Phase =
   | "idle"
@@ -56,12 +54,18 @@ export function EscrowFundPanel({
   rewardAmount,
   rewardMode = "fixed",
   winnerCount = 1,
+  fcfsBudget,
+  fcfsRewardPerWinner,
+  fcfsMaxWinners,
   locale = DEFAULT_LOCALE,
 }: {
   taskId: string;
   rewardAmount: number;
-  rewardMode?: RewardMode;
+  rewardMode?: DbRewardMode;
   winnerCount?: number;
+  fcfsBudget?: number;
+  fcfsRewardPerWinner?: number;
+  fcfsMaxWinners?: number;
   locale?: Locale;
 }) {
   const t = createTranslator(locale);
@@ -85,12 +89,30 @@ export function EscrowFundPanel({
       return;
     }
 
-    const safeWinnerCount =
-      rewardMode === "raffle" && Number.isInteger(winnerCount)
-        ? Math.max(1, winnerCount)
-        : 1;
-    const amount = usdcToUnits(rewardAmount) * BigInt(safeWinnerCount);
-    if (amount <= BigInt(0)) {
+    let fundCall: EscrowFundCall;
+    try {
+      fundCall = buildEscrowFundCall({
+        taskId,
+        rewardAmount,
+        rewardMode,
+        winnerCount,
+        fcfsBudget,
+        fcfsRewardPerWinner,
+        fcfsMaxWinners,
+      });
+    } catch (err) {
+      setPhase("error");
+      setError(err instanceof Error ? err.message : t("escrow.fund.failed"));
+      return;
+    }
+
+    if (
+      fundCall.approveAmount <= BigInt(0) ||
+      (fundCall.functionName === "fundFCFSEscrow" &&
+        (fundCall.args[2] <= BigInt(0) ||
+          fundCall.args[3] <= BigInt(0) ||
+          fundCall.args[1] < fundCall.args[2]))
+    ) {
       setPhase("error");
       setError(t("escrow.fund.positiveAmount"));
       return;
@@ -119,35 +141,41 @@ export function EscrowFundPanel({
         await walletClient.switchChain({ id: base.id });
       }
 
-      const taskKey = uuidToBytes32(taskId);
-
       // Approve only if the current allowance is insufficient.
       const allowance = (await publicClient.readContract({
         address: ESCROW_USDC_ADDRESS as `0x${string}`,
         abi: USDC_APPROVE_ABI,
         functionName: "allowance",
-        args: [account, ESCROW_CONTRACT_ADDRESS as `0x${string}`],
+        args: [account, fundCall.address],
       })) as bigint;
 
-      if (allowance < amount) {
+      if (allowance < fundCall.approveAmount) {
         setPhase("approving");
         const approveHash = await walletClient.writeContract({
           address: ESCROW_USDC_ADDRESS as `0x${string}`,
           abi: USDC_APPROVE_ABI,
           functionName: "approve",
-          args: [ESCROW_CONTRACT_ADDRESS as `0x${string}`, amount],
+          args: [fundCall.address, fundCall.approveAmount],
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
       }
 
-      // Fund the escrow.
+      // Fund the escrow (V2 `fundFCFSEscrow` for FCFS; V1 `fundEscrow` / `fundRaffleEscrow` otherwise).
       setPhase("funding");
-      const fundHash = await walletClient.writeContract({
-        address: ESCROW_CONTRACT_ADDRESS as `0x${string}`,
-        abi: ESCROW_FUND_ABI,
-        functionName: rewardMode === "raffle" ? "fundRaffleEscrow" : "fundEscrow",
-        args: [taskKey, amount],
-      });
+      const fundHash =
+        fundCall.functionName === "fundFCFSEscrow"
+          ? await walletClient.writeContract({
+              address: fundCall.address,
+              abi: fundCall.abi,
+              functionName: fundCall.functionName,
+              args: fundCall.args,
+            })
+          : await walletClient.writeContract({
+              address: fundCall.address,
+              abi: fundCall.abi,
+              functionName: fundCall.functionName,
+              args: fundCall.args,
+            });
       const receipt = await publicClient.waitForTransactionReceipt({
         hash: fundHash,
       });
@@ -172,10 +200,18 @@ export function EscrowFundPanel({
     }
   }
 
+  const safeWinnerCount =
+    Number.isInteger(winnerCount) && winnerCount >= 1 ? winnerCount : 1;
   const displayAmount =
-    rewardMode === "raffle"
-      ? rewardAmount * Math.max(1, winnerCount)
-      : rewardAmount;
+    rewardMode === "fcfs"
+      ? (fcfsBudget ??
+          (fcfsRewardPerWinner ?? rewardAmount) *
+            (Number.isInteger(fcfsMaxWinners) && (fcfsMaxWinners ?? 0) >= 1
+              ? (fcfsMaxWinners as number)
+              : safeWinnerCount))
+      : rewardMode === "raffle"
+        ? rewardAmount * safeWinnerCount
+        : rewardAmount;
 
   if (phase === "done") {
     return (

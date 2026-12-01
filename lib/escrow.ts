@@ -174,6 +174,22 @@ export const ESCROW_REFUND_ABI = [
   },
 ] as const;
 
+/** ABI for V2 FCFS escrow funding (`BountixEscrowV2.fundFCFSEscrow`). */
+export const ESCROW_V2_FUND_FCFS_ABI = [
+  {
+    type: "function",
+    name: "fundFCFSEscrow",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "taskId", type: "bytes32" },
+      { name: "budget", type: "uint256" },
+      { name: "rewardPerWinner", type: "uint256" },
+      { name: "maxWinners", type: "uint256" },
+    ],
+    outputs: [],
+  },
+] as const;
+
 /** ABI for admin-only refund on V2 FCFS escrow. Returns remaining budget to payer. */
 export const ESCROW_V2_REFUND_FCFS_ABI = [
   {
@@ -184,6 +200,95 @@ export const ESCROW_V2_REFUND_FCFS_ABI = [
     outputs: [],
   },
 ] as const;
+
+export type EscrowFundCallInput = {
+  taskId: string;
+  rewardAmount: number;
+  rewardMode?: string | null;
+  winnerCount?: number;
+  fcfsBudget?: number;
+  fcfsRewardPerWinner?: number;
+  fcfsMaxWinners?: number;
+};
+
+export type EscrowFundCall =
+  | {
+      address: `0x${string}`;
+      abi: typeof ESCROW_V2_FUND_FCFS_ABI;
+      functionName: "fundFCFSEscrow";
+      args: readonly [`0x${string}`, bigint, bigint, bigint];
+      approveAmount: bigint;
+      displayAmount: number;
+    }
+  | {
+      address: `0x${string}`;
+      abi: typeof ESCROW_FUND_ABI;
+      functionName: "fundEscrow" | "fundRaffleEscrow";
+      args: readonly [`0x${string}`, bigint];
+      approveAmount: bigint;
+      displayAmount: number;
+    };
+
+/**
+ * Build the exact contract target, ABI, function name, arguments, and USDC
+ * approval amount for funding a task escrow across fixed (V1), raffle (V1),
+ * and FCFS (V2) reward modes.
+ *
+ * `BountixEscrowV2` exposes `fundFCFSEscrow(bytes32,uint256,uint256,uint256)`
+ * and does not define V1's 2-argument `fundEscrow(bytes32,uint256)`.
+ */
+export function buildEscrowFundCall(input: EscrowFundCallInput): EscrowFundCall {
+  const taskKey = uuidToBytes32(input.taskId);
+  const safeWinnerCount =
+    Number.isInteger(input.winnerCount) && (input.winnerCount ?? 0) >= 1
+      ? (input.winnerCount as number)
+      : 1;
+
+  if (input.rewardMode === "fcfs") {
+    const maxWinners =
+      Number.isInteger(input.fcfsMaxWinners) && (input.fcfsMaxWinners ?? 0) >= 1
+        ? (input.fcfsMaxWinners as number)
+        : safeWinnerCount;
+    const rewardPerWinnerUsdc = input.fcfsRewardPerWinner ?? input.rewardAmount;
+    const rewardPerWinnerUnits = usdcToUnits(rewardPerWinnerUsdc);
+    const budgetUsdc = input.fcfsBudget ?? rewardPerWinnerUsdc * maxWinners;
+    const budgetUnits =
+      input.fcfsBudget !== undefined
+        ? usdcToUnits(input.fcfsBudget)
+        : rewardPerWinnerUnits * BigInt(maxWinners);
+
+    return {
+      address: ESCROW_V2_CONTRACT_ADDRESS as `0x${string}`,
+      abi: ESCROW_V2_FUND_FCFS_ABI,
+      functionName: "fundFCFSEscrow",
+      args: [taskKey, budgetUnits, rewardPerWinnerUnits, BigInt(maxWinners)],
+      approveAmount: budgetUnits,
+      displayAmount: budgetUsdc,
+    };
+  }
+
+  if (input.rewardMode === "raffle") {
+    const amount = usdcToUnits(input.rewardAmount) * BigInt(safeWinnerCount);
+    return {
+      address: ESCROW_CONTRACT_ADDRESS as `0x${string}`,
+      abi: ESCROW_FUND_ABI,
+      functionName: "fundRaffleEscrow",
+      args: [taskKey, amount],
+      approveAmount: amount,
+      displayAmount: input.rewardAmount * safeWinnerCount,
+    };
+  }
+
+  const amount = usdcToUnits(input.rewardAmount);
+  return {
+    address: ESCROW_CONTRACT_ADDRESS as `0x${string}`,
+    abi: ESCROW_FUND_ABI,
+    functionName: "fundEscrow",
+    args: [taskKey, amount],
+    approveAmount: amount,
+    displayAmount: input.rewardAmount,
+  };
+}
 
 /**
  * Use a task's recorded contract for release. Legacy funded tasks without a
