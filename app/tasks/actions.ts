@@ -23,6 +23,7 @@ import {
   ESCROW_V2_CONTRACT_ADDRESS,
   MIN_ESCROW_USDC,
 } from "@/lib/escrow";
+import { usdcToCents } from "@/lib/payments";
 import type { TaskFormState } from "@/lib/task-form-state";
 
 type ParsedTaskInput = {
@@ -90,7 +91,9 @@ function parseTaskInput(formData: FormData): {
     } else if (n > 9_999_999.99) {
       fieldErrors.reward_amount = "Reward is too large.";
     } else {
-      reward_amount = Math.round(n * 100) / 100;
+      // Round to whole cents exactly (usdcToCents): Math.round(n * 100)
+      // loses a cent on values like 1.005/0.575 because of binary floats.
+      reward_amount = usdcToCents(n) / 100;
     }
   }
 

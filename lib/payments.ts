@@ -38,6 +38,29 @@ export const paymentStatusLabel: Record<PaymentStatus, string> = {
 };
 
 /**
+ * Round a USDC amount to whole cents (round half up), exactly.
+ *
+ * `Math.round(amount * 100)` looks equivalent but is not: binary floats
+ * cannot represent most decimals, so e.g. `Math.round(1.005 * 100)` is
+ * `100`, not `101` — a reward typed as 1.005 USDC would silently lose a
+ * cent. Converting through the decimal string avoids that: the rounding
+ * sees the digits the user actually typed.
+ *
+ * Returns 0 for null/undefined/NaN/negative input.
+ */
+export function usdcToCents(amount: number | null | undefined): number {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount < 0) {
+    return 0;
+  }
+
+  const [whole, frac = ""] = String(amount).split(".");
+  const cents =
+    BigInt(whole) * BigInt(100) + BigInt((frac + "00").slice(0, 2) || "0");
+  const roundUp = (frac[2] ?? "0") >= "5";
+  return Number(cents + (roundUp ? BigInt(1) : BigInt(0)));
+}
+
+/**
  * Format a numeric USDC amount for display.
  * Always returns "<n> USDC" with thousands separator and up to 2 fraction digits.
  * Returns "0 USDC" for null/undefined/NaN.
