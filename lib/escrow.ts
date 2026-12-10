@@ -12,6 +12,7 @@ import {
   BASE_MAINNET_CHAIN_ID,
   BASE_MAINNET_USDC_ADDRESS,
   USDC_DECIMALS,
+  usdcToCents,
 } from "@/lib/payments";
 
 /** Historical BountixEscrowV0 on Base mainnet. Kept for V0-funded tasks. */
@@ -47,8 +48,9 @@ export const MIN_ESCROW_UNITS = BigInt(1_000_000);
 /** Convert a human USDC amount (e.g. 50.00) to 6-decimal base units. */
 export function usdcToUnits(amount: number): bigint {
   if (!Number.isFinite(amount) || amount < 0) return BigInt(0);
-  // Round to the cent first to avoid float dust, then scale to 6 decimals.
-  const cents = Math.round(amount * 100);
+  // Round to the cent first (exactly — see usdcToCents) to avoid float
+  // dust, then scale to 6 decimals.
+  const cents = usdcToCents(amount);
   return BigInt(cents) * BigInt(10) ** BigInt(USDC_DECIMALS - 2);
 }
 
