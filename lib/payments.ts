@@ -46,6 +46,10 @@ export const paymentStatusLabel: Record<PaymentStatus, string> = {
  * cent. Converting through the decimal string avoids that: the rounding
  * sees the digits the user actually typed.
  *
+ * The decimal string is expanded to plain notation first: tiny values
+ * stringify in scientific notation (`String(0.0000001)` is `"1e-7"`),
+ * which `BigInt` cannot parse — those amounts are simply 0 cents.
+ *
  * Returns 0 for null/undefined/NaN/negative input.
  */
 export function usdcToCents(amount: number | null | undefined): number {
@@ -53,11 +57,37 @@ export function usdcToCents(amount: number | null | undefined): number {
     return 0;
   }
 
-  const [whole, frac = ""] = String(amount).split(".");
+  const [whole, frac = ""] = toPlainDecimal(amount).split(".");
   const cents =
     BigInt(whole) * BigInt(100) + BigInt((frac + "00").slice(0, 2) || "0");
   const roundUp = (frac[2] ?? "0") >= "5";
   return Number(cents + (roundUp ? BigInt(1) : BigInt(0)));
+}
+
+/**
+ * Expand a finite number to a plain decimal string (no exponent).
+ * `String()` switches to scientific notation for very small/large values
+ * (`0.0000001` -> `"1e-7"`, `1e21` -> `"1e+21"`), which downstream
+ * `BigInt` parsing cannot handle. Plain decimal input passes through.
+ */
+function toPlainDecimal(amount: number): string {
+  const s = String(amount);
+  const match = /^(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(s);
+  if (!match) {
+    return s;
+  }
+  const intPart = match[1];
+  const fracPart = match[2] ?? "";
+  const exp = Number(match[3]);
+  const digits = intPart + fracPart;
+  const pointPos = intPart.length + exp;
+  if (pointPos <= 0) {
+    return "0." + "0".repeat(-pointPos) + digits;
+  }
+  if (pointPos >= digits.length) {
+    return digits + "0".repeat(pointPos - digits.length);
+  }
+  return digits.slice(0, pointPos) + "." + digits.slice(pointPos);
 }
 
 /**
