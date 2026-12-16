@@ -11,6 +11,7 @@ import {
   REWARD_MODES,
   isAdminTaskType,
   isUuid,
+  parseTaskDateTime,
   shouldGateSoftOpenTask,
   type TaskStatus,
   type TaskType,
@@ -156,23 +157,21 @@ function parseTaskInput(formData: FormData): {
     }
   }
 
-  let start_date: string | null = null;
-  let end_date: string | null = null;
-  try {
-    start_date = start_date_raw
-      ? new Date(start_date_raw).toISOString()
-      : null;
-    end_date = end_date_raw
-      ? new Date(end_date_raw).toISOString()
-      : null;
-  } catch {
-    if (start_date_raw) fieldErrors.start_date = "Invalid start date.";
-    if (end_date_raw) fieldErrors.end_date = "Invalid end date.";
+  // Per-field parsing: an invalid end date must not flag a valid start
+  // date (or vice versa), and nonexistent days (Feb 30) must be rejected
+  // instead of rolling into the next month — see parseTaskDateTime.
+  const start_date = start_date_raw ? parseTaskDateTime(start_date_raw) : null;
+  if (start_date_raw && !start_date) {
+    fieldErrors.start_date = "Invalid start date.";
+  }
+  const end_date = end_date_raw ? parseTaskDateTime(end_date_raw) : null;
+  if (end_date_raw && !end_date) {
+    fieldErrors.end_date = "Invalid end date.";
   }
   if (start_date && end_date && new Date(end_date) < new Date(start_date)) {
     fieldErrors.end_date = "End date must be on or after start date.";
   }
-  if (reward_mode === "raffle" && !end_date) {
+  if (reward_mode === "raffle" && !end_date_raw) {
     fieldErrors.end_date = "Raffle tasks need a deadline.";
   }
 

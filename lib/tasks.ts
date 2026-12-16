@@ -137,3 +137,44 @@ export const UUID_RE =
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
 }
+
+/**
+ * Parse a task start/end datetime (the form sends `datetime-local` values)
+ * to an ISO string, or null when invalid.
+ *
+ * `new Date("2026-02-30T10:00")` does not fail in JS — it silently rolls
+ * over to 2 March, which would move a raffle deadline days later than the
+ * creator set. ISO-shaped values therefore have their calendar/clock
+ * components range-checked (including leap years) before parsing.
+ */
+export function parseTaskDateTime(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+
+  const iso =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(
+      value,
+    );
+  if (iso) {
+    const [, y, mo, d, h = "0", mi = "0", s = "0"] = iso;
+    const year = Number(y);
+    const month = Number(mo);
+    const day = Number(d);
+    // Round-trip through Date.UTC: overflowed components (Feb 30, Apr 31,
+    // month 13) come back different and are rejected instead of rolled.
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (
+      probe.getUTCFullYear() !== year ||
+      probe.getUTCMonth() !== month - 1 ||
+      probe.getUTCDate() !== day ||
+      Number(h) > 23 ||
+      Number(mi) > 59 ||
+      Number(s) > 59
+    ) {
+      return null;
+    }
+  }
+
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
