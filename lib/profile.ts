@@ -85,11 +85,23 @@ export function buildSocialLinks(input: SocialLinks): SocialLinks {
   return result;
 }
 
-/** Parse a comma-separated skills string into a normalized array of up to 12. */
+/**
+ * Parse a comma-separated skills string into a normalized array of up to 12.
+ * Duplicates (case-insensitive, first spelling kept) are dropped before the
+ * cap, mirroring parseServiceTags, so repeats neither render as duplicate
+ * profile chips nor push distinct skills past the limit.
+ */
 export function parseSkills(input: string): string[] {
-  return input
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 12);
+  const seen = new Set<string>();
+  const skills: string[] = [];
+
+  for (const raw of input.split(",")) {
+    const skill = raw.trim();
+    const key = skill.toLowerCase();
+    if (!skill || seen.has(key)) continue;
+    seen.add(key);
+    skills.push(skill);
+  }
+
+  return skills.slice(0, 12);
 }
